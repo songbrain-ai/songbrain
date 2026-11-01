@@ -11,6 +11,12 @@ https://api.songbrain.ai/v1/mcp
 - With a key (`Authorization: Bearer sb_live_…` or `X-API-Key: sb_live_…`) you can analyse your own songs.
 - Get a key at https://app.songbrain.ai/developers. 5 songs a month are free.
 
+Apps that only connect with a sign-in (claude.ai, Claude Desktop, ChatGPT) use the second URL. It asks you to sign in to Songbrain once (OAuth) and then has the same tools as a key:
+
+```
+https://api.songbrain.ai/v1/mcp/auth
+```
+
 ## Tools
 
 | Tool | Key | What it does |
@@ -43,11 +49,13 @@ claude mcp add --transport http songbrain https://api.songbrain.ai/v1/mcp \
 
 Add `--scope user` to use it in every project. Check it with `claude mcp list`, or `/mcp` inside a session.
 
-## Claude Desktop
+## Claude Desktop and claude.ai
 
-Without a key: open **Settings → Connectors → Add custom connector**, name it `Songbrain` and paste `https://api.songbrain.ai/v1/mcp`.
+Open **Settings → Connectors → Add custom connector**, name it `Songbrain` and paste `https://api.songbrain.ai/v1/mcp/auth`. Click **Connect**, sign in to Songbrain and click **Allow**. The connection shows up as a key named "Claude (connector)" under Developers → Keys; revoke it there to disconnect.
 
-With a key: custom connectors can't send your own headers, so use the [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) bridge (needs Node.js). Edit `claude_desktop_config.json` (**Settings → Developer → Edit Config**):
+Only the example tools, no sign-in: paste `https://api.songbrain.ai/v1/mcp` instead.
+
+With your own key instead of the sign-in, use the [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) bridge (needs Node.js). Edit `claude_desktop_config.json` (**Settings → Developer → Edit Config**):
 
 ```json
 {

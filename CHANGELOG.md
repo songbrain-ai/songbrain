@@ -4,6 +4,12 @@ All notable changes to the Songbrain SDKs in this repository. The format follows
 
 The Python package (`songbrain` on PyPI, tags `py-v*`) and the npm package (`songbrain` on npm, tags `js-v*`) are released together when they share a version. Changes to the API itself are in the [API changelog](https://www.songbrain.ai/docs/api/changelog).
 
+## MCP 1.0.5 - 2026-11-01
+
+### Added
+
+- Second remote `https://api.songbrain.ai/v1/mcp/auth` with OAuth sign-in, for apps that can't send a key header (claude.ai, Claude Desktop, ChatGPT). Same tools as with a key; the connection is a key named "<app> (connector)" in the developer console. The SDK packages are unchanged.
+
 ## [0.4.0] - 2026-10-20
 
 For API 1.3. Backwards compatible with 0.3.x code: without `mode`, songs are `full` as before.

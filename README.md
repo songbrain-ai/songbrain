@@ -291,6 +291,8 @@ claude mcp add --transport http songbrain https://api.songbrain.ai/v1/mcp \
   --header "Authorization: Bearer sb_live_…"
 ```
 
+In claude.ai, Claude Desktop or ChatGPT add the connector URL `https://api.songbrain.ai/v1/mcp/auth` instead: you sign in to Songbrain once and get the same tools, no key to copy.
+
 Setup for each client: [examples/mcp.md](examples/mcp.md). Registry name: `io.github.songbrain-ai/songbrain` ([server.json](server.json)).
 
 ## Examples
