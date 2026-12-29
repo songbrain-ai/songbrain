@@ -95,7 +95,7 @@ class AnalysisFailed(SongbrainError):
     """The song was accepted but its analysis failed. Paid credits are refunded automatically.
 
     Attributes:
-        song_id: The id of the failed song.
+        song_id: The id of the failed song (or of the run, film plan or video that failed).
     """
 
     def __init__(self, song_id: str, code: str, message: str, body: Optional[Dict[str, Any]] = None) -> None:
@@ -110,11 +110,11 @@ class WaitTimeout(SongbrainError):
         song_id: Use it with :meth:`Songbrain.get_song` to fetch the result later.
     """
 
-    def __init__(self, song_id: str, timeout: float) -> None:
+    def __init__(self, song_id: str, timeout: float, *, what: str = "Song", getter: str = "get_song") -> None:
         super().__init__(
             0,
             "wait_timeout",
-            f"Song {song_id} was not done after {timeout:g} s. It is still processing; "
-            f"fetch it later with get_song({song_id!r}).",
+            f"{what} {song_id} was not done after {timeout:g} s. It is still processing; "
+            f"fetch it later with {getter}({song_id!r}).",
         )
         self.song_id = song_id

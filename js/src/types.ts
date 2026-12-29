@@ -494,6 +494,194 @@ export interface ModePrice extends Price {
   default?: boolean;
 }
 
+/** Ids of the single tools (API 2.0). */
+export type ToolId = "loudness" | "tempo-key" | "beat-grid" | "best-moments" | "lyrics" | "ai-detector";
+
+export interface Tool extends Price {
+  object: "tool";
+  id: ToolId | (string & {});
+  name: string;
+  summary: string;
+  /** Keys of its result. */
+  returns: string[];
+  typical_sec: number;
+  endpoint: string;
+}
+
+export interface ToolList {
+  object: "list";
+  data: Tool[];
+  free_checks_per_month: number;
+  note: string;
+}
+
+/** One tool's answer: `status` plus the tool's own fields (see `Tool.returns`). */
+export interface ToolResult {
+  status: "done" | "failed";
+  error?: { code: string; message: string };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [field: string]: any;
+}
+
+/** One or more tools on one song. `results` is there once `status` is "done". */
+export interface Run {
+  object: "run";
+  id: string;
+  status: "processing" | "done" | "failed";
+  livemode: boolean;
+  tools: string[];
+  external_ref: string | null;
+  billing: Billing;
+  created_at: string | null;
+  eta_sec?: number;
+  results?: Record<string, ToolResult>;
+  /** What a full song still costs, while the audio is kept (24 hours). */
+  upgrade?: { endpoint: string; available_until: string | null; credits: { full: number; dna: number } };
+  /** After an upgrade. */
+  song_url?: string;
+  error?: { code: string; message: string };
+}
+
+export interface RunList {
+  object: "list";
+  /** Without results. */
+  data: Run[];
+  has_more: boolean;
+  next_cursor: string | null;
+}
+
+/** The 202 body of PUT /songs/{id}/lyrics. */
+export interface LyricsUpdate {
+  object: "lyrics_update";
+  song_id: string;
+  status: "processing" | "done";
+  eta_sec: number;
+  url: string;
+}
+
+export interface DirectorReference {
+  id: string;
+  name: string;
+  /** A prompt: draw it once, attach it to every scene that names the id. */
+  reference_image: string;
+}
+
+export interface DirectorScene {
+  index: number;
+  start_sec: number;
+  end_sec: number;
+  duration_sec: number;
+  /** Seconds from the start of the video, not of the song. */
+  start_in_video: number;
+  /** The clip length to order from your video model. */
+  render_sec: number;
+  act: "setup" | "turn" | "payoff";
+  is_turn: boolean;
+  cut_on_beat: boolean;
+  section: string | null;
+  energy_rank: number;
+  sung: string | null;
+  shows: string;
+  start_image_prompt: string;
+  video_prompt: string;
+  camera: string;
+  framing: "close" | "medium" | "wide" | "detail" | null;
+  /** Ids from `references.cast`. */
+  cast: string[];
+  /** An id from `references.places`. */
+  place: string | null;
+  transition_in: string;
+}
+
+export interface DirectorPlanBody {
+  logline: string;
+  story: string;
+  red_thread: string;
+  look: string;
+  palette: string[];
+  references: { cast: DirectorReference[]; places: DirectorReference[] };
+  negative_prompt: string;
+  format: string;
+  scope: "clip" | "full_song";
+  /** [start, end] in the song. */
+  window_sec: [number, number];
+  duration_sec: number;
+  turn_sec: number;
+  scenes: DirectorScene[];
+  totals: { scenes: number; render_sec: number };
+  how_to_use: string;
+  /** True on a test song. */
+  sample?: boolean;
+}
+
+/** A film plan for image-to-video models. `plan` is there once `status` is "done". */
+export interface DirectorPlan {
+  object: "director_plan";
+  schema: string;
+  id: string;
+  song_id: string;
+  status: "processing" | "done" | "failed";
+  livemode: boolean;
+  options: Record<string, unknown>;
+  billing: Billing;
+  created_at: string | null;
+  url: string;
+  eta_sec?: number;
+  error?: { code: string; message: string };
+  plan?: DirectorPlanBody;
+}
+
+export interface DirectorPlanList {
+  object: "list";
+  /** Without the plans themselves. */
+  data: DirectorPlan[];
+}
+
+export interface VideoFile {
+  /** Signed MP4 link, 24 hours. Get the video again for a fresh one. */
+  url: string;
+  /** Full HD, some minutes after the video. */
+  hd_url: string | null;
+  hd_status: "ready" | "processing" | "unavailable";
+  url_expires_at: string | null;
+  duration_sec: number | null;
+  format: "9:16" | "16:9";
+  title: string | null;
+  scenes: { start_sec: number; end_sec: number; shows: string | null }[];
+  ai_generated: boolean;
+  /** True on a test song. */
+  sample?: boolean;
+}
+
+/** A finished film. `video` is there once `status` is "done". */
+export interface Video {
+  object: "video";
+  id: string;
+  song_id: string;
+  status: "processing" | "done" | "failed";
+  livemode: boolean;
+  kind: "reel" | "music_video";
+  look: "live_action" | "anime";
+  model: { id?: string; name?: string; provider?: string };
+  story: string | null;
+  billing: Billing;
+  created_at: string | null;
+  finished_at: string | null;
+  url: string;
+  /** While processing. */
+  stage?: "waiting" | "writing" | "drawing" | "filming" | "cutting";
+  place_in_line?: number | null;
+  eta_sec?: number;
+  error?: { code: string; message: string };
+  video?: VideoFile | null;
+}
+
+export interface VideoList {
+  object: "list";
+  /** Without the links. */
+  data: Video[];
+}
+
 export interface AddDirectionPrice extends Price {
   /** "POST /v1/songs/{id}/direction" */
   endpoint: string;
@@ -531,6 +719,13 @@ export interface Pricing {
   modes?: { full: ModePrice; dna: ModePrice };
   /** API 1.3: story + shot plan for a finished dna song. */
   add_direction?: AddDirectionPrice;
+  /** API 2.0. */
+  tools?: Tool[];
+  free_checks_per_month?: number;
+  /** Film plans (API 2.0). */
+  director?: Record<string, unknown>;
+  /** Finished videos (API 2.0). */
+  videos?: Record<string, unknown>;
   credit_packs: { credits: number; usd: number }[];
   included_per_song: string[];
   volume: string;
@@ -547,7 +742,17 @@ export interface Pricing {
 export interface WebhookEvent<T = Record<string, unknown>> {
   /** "evt_…". Stays the same across retries of one event: dedupe on it. */
   id: string;
-  type: "song.done" | "song.failed" | "account.low_balance" | "ping" | (string & {});
+  type:
+    | "song.done"
+    | "song.failed"
+    | "run.done"
+    | "run.failed"
+    | "director_plan.done"
+    | "director_plan.failed"
+    | "video.done"
+    | "video.failed"
+    | "account.low_balance"
+    | "ping" | (string & {});
   /** Unix seconds. */
   created: number;
   livemode: boolean;

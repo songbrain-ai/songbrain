@@ -29,6 +29,35 @@ for (const s of song.shot_plan?.clip?.scenes ?? []) {
 
 `analyze()` uploads the song, waits until the analysis is done (typically 60–90 s) and resolves to the full document.
 
+## Building blocks (API 2.0)
+
+| What | Method | Price |
+|---|---|---|
+| Single tools: loudness, tempo and key, beat grid, best moments, timed lyrics, AI song detector | `runTools` | 1 to 5 credits each, about $0.02 to $0.10. 20 checks a month are free |
+| Full song analysis | `analyze` | 10 or 25 credits, about $0.20 or $0.50. 5 songs a month are free |
+| Film plan for your own video model | `createDirectorPlan` | 25 credits per clip, 50 per full song, about $0.50 or $1 |
+| Finished video | `createVideo` | reel 500 credits ($10), music video 2,500 ($50), over 4 minutes 3,500 ($70) |
+
+```ts
+// one tool, or several on the same upload
+const run = await sb.runTools({ tools: ["tempo-key", "beat-grid"], file: "song.mp3" });
+console.log(run.results?.["tempo-key"]?.tempo_bpm);
+const song = await sb.upgradeRun(run.id);           // the full analysis later, you only pay the difference
+
+// wrong words in the transcription? Put them right before you make a video (free)
+await sb.correctLyrics(song.id, lyrics);
+
+// a film plan for your own image-to-video model
+const plan = await sb.createDirectorPlan(song.id, { lengthSec: 30, look: "anime", clipLengths: [5, 10] });
+for (const s of plan.plan?.scenes ?? []) console.log(s.start_sec, s.render_sec, s.start_image_prompt, s.video_prompt);
+
+// or the finished film
+const order = await sb.createVideo(song.id, { kind: "reel", look: "anime", maxCredits: 500, rightsConfirmed: true });
+const video = await sb.getVideo(order.id);          // "processing" with a stage, then video.video.url
+```
+
+`createVideo` does not wait by default: a reel takes about 15 minutes, a music video 15 to 30, longer when others are waiting. Use a `webhookUrl` (`video.done` / `video.failed`) or ask again later. A copyright check runs before anything is charged, and if a video can't be made the credits come back. The scenes are filmed with Kling 4.5 (Preview). There is no Songbrain logo in the video; a title card at the start or the end is off unless you switch it on. On a test song a video is free and instant: an example film.
+
 ## Two modes
 
 Every song is analysed in one of two modes. Use `dna` when you only need the data, or to sort many songs first. Then add the video direction to the ones you pick. `dna` plus the direction costs the same as `full`.
@@ -76,7 +105,16 @@ Every method resolves to the JSON body of the response. Field names are exactly 
 | `listSongs({ limit = 20, startingAfter? })` | `GET /songs` (one page) | yes |
 | `iterSongs({ pageSize = 100, startingAfter? })` | `GET /songs`, all pages (async iterator) | yes |
 | `deleteSong(id)` | `DELETE /songs/{id}` | yes |
+| `runTools({ tools, file?, audioUrl?, lyrics?, test?, wait = true, … })` | `POST /runs`, then polls `GET /runs/{id}` | yes |
+| `getRun(id)` · `listRuns({ limit = 20, startingAfter? })` · `deleteRun(id)` | `/runs` | yes |
+| `upgradeRun(id, { mode = "full", wait = true })` | `POST /runs/{id}/upgrade` | yes |
+| `correctLyrics(songId, lyrics, { wait = true })` | `PUT /songs/{id}/lyrics` | yes |
+| `createDirectorPlan(songId, { scope?, format?, lengthSec?, startSec?, look?, brief?, clipLengths?, wait = true, … })` | `POST /songs/{id}/director-plans` | yes |
+| `getDirectorPlan(id)` · `listDirectorPlans(songId)` | `/director-plans/{id}` · `/songs/{id}/director-plans` | yes |
+| `createVideo(songId, { maxCredits, rightsConfirmed, kind?, look?, story?, intro?, outro?, wait = false, … })` | `POST /songs/{id}/videos` | yes |
+| `getVideo(id)` · `listVideos(songId)` | `/videos/{id}` · `/songs/{id}/videos` | yes |
 | `account()` | `GET /account` | yes |
+| `tools()` · `status()` | `GET /tools` · `GET /status` | no |
 | `testWebhook(url)` | `POST /webhooks/test` | yes |
 | `webhookDeliveries({ limit = 20 })` | `GET /webhooks/deliveries` | yes |
 | `pricing()` | `GET /pricing` | no |
@@ -132,7 +170,7 @@ console.log(sb.lastRequestId); // "req_…"
 
 ## User-Agent and coding agents
 
-The SDK sends `User-Agent: songbrain-js/<version>`. When it runs inside a coding agent's shell (Claude Code, Cursor, Gemini CLI, Codex, opencode, Augment), it appends the agent's name, for example `songbrain-js/0.4.0 (agent: claude-code)`. The name comes from environment variables those tools set themselves (`AI_AGENT`, `CLAUDECODE`, `CURSOR_AGENT` …). Nothing else from your environment is sent. It tells us which agents developers build with. Set `SONGBRAIN_NO_AGENT_HINT=1` to turn it off.
+The SDK sends `User-Agent: songbrain-js/<version>`. When it runs inside a coding agent's shell (Claude Code, Cursor, Gemini CLI, Codex, opencode, Augment), it appends the agent's name, for example `songbrain-js/0.5.0 (agent: claude-code)`. The name comes from environment variables those tools set themselves (`AI_AGENT`, `CLAUDECODE`, `CURSOR_AGENT` …). Nothing else from your environment is sent. It tells us which agents developers build with. Set `SONGBRAIN_NO_AGENT_HINT=1` to turn it off.
 
 ## Errors
 

@@ -533,3 +533,60 @@ test("user agent names the coding agent", async () => {
 test("agent hint can be turned off", async () => {
   assert.equal(await uaWith({ CLAUDECODE: "1", SONGBRAIN_NO_AGENT_HINT: "1" }), `songbrain-js/${VERSION}`);
 });
+
+// ── API 2.0 ────────────────────────────────────────────────────────────────
+test("runTools sends JSON or an upload, then waits", async () => {
+  const done = { id: "r1", status: "done", results: { "tempo-key": { status: "done", tempo_bpm: 120 } } };
+  let { sb, calls } = client([json(202, { id: "r1", status: "processing" }), json(200, { id: "r1", status: "processing" }), json(200, done)]);
+  assert.deepEqual(await sb.runTools({ tools: "tempo-key, beat-grid", audioUrl: "https://example.com/a.mp3" }), done);
+  assert.ok(calls[0].url.endsWith("/v1/runs"));
+  assert.deepEqual(JSON.parse(calls[0].body), { audio_url: "https://example.com/a.mp3", tools: ["tempo-key", "beat-grid"] });
+  assert.ok(calls[0].headers["Idempotency-Key"]);
+  ({ sb, calls } = client([json(202, { id: "r2", status: "processing" })]));
+  await sb.runTools({ tools: ["loudness", "lyrics"], file: Buffer.from("ID3" + "0".repeat(40)), lyrics: "la la", wait: false });
+  assert.deepEqual(calls[0].upload.fields, { lyrics: "la la", tools: "loudness,lyrics" });
+  await assert.rejects(sb.runTools({ tools: "loudness" }), TypeError);
+});
+
+test("a failed or slow run names the run", async () => {
+  const failed = { id: "r1", status: "failed", error: { code: "check_failed", message: "The check failed." } };
+  let { sb } = client([json(202, { id: "r1" }), json(200, failed)]);
+  await assert.rejects(sb.runTools({ tools: "loudness", test: true }), (e) => e instanceof AnalysisFailed && e.songId === "r1" && e.code === "check_failed");
+  ({ sb } = client([json(202, { id: "r1" }), json(200, { id: "r1", status: "processing" })]));
+  await assert.rejects(sb.runTools({ tools: "loudness", test: true, timeoutMs: 0 }), (e) => e instanceof WaitTimeout && /Run r1 .*getRun/.test(e.message));
+});
+
+test("upgradeRun and correctLyrics are not resent after a lost connection", async () => {
+  let { sb, calls } = client([new Error("reset")]);
+  await assert.rejects(sb.upgradeRun("r1"), SongbrainError);
+  assert.equal(calls.length, 1);
+  ({ sb, calls } = client([new Error("reset")]));
+  await assert.rejects(sb.correctLyrics("s1", "x"), SongbrainError);
+  assert.equal(calls.length, 1);
+});
+
+test("correctLyrics waits for the update", async () => {
+  const song = { id: "s1", status: "done", lyrics: { update: { status: "done", words_placed: 9 } } };
+  const busy = { id: "s1", status: "done", lyrics: { update: { status: "processing" } } };
+  let { sb, calls } = client([json(202, { song_id: "s1", status: "processing" }), json(200, busy), json(200, song)]);
+  assert.deepEqual(await sb.correctLyrics("s1", "one\ntwo"), song);
+  assert.equal(calls[0].method, "PUT");
+  assert.deepEqual(JSON.parse(calls[0].body), { lyrics: "one\ntwo" });
+  ({ sb } = client([json(202, { status: "processing" }), json(200, { lyrics: { update: { status: "failed", reason: "no match" } } })]));
+  await assert.rejects(sb.correctLyrics("s1", "x"), (e) => e.code === "lyrics_failed" && /no match/.test(e.message));
+});
+
+test("createDirectorPlan sends only what you set", async () => {
+  const { sb, calls } = client([json(202, { id: "p1", status: "processing" }), json(200, { id: "p1", status: "done", plan: {} })]);
+  assert.equal((await sb.createDirectorPlan("s1", { lengthSec: 30, clipLengths: [5, 10] })).status, "done");
+  assert.deepEqual(JSON.parse(calls[0].body), { length_sec: 30, clip_lengths: [5, 10] });
+  assert.ok(calls[1].url.endsWith("/director-plans/p1"));
+});
+
+test("createVideo does not wait and keeps its key on a retry", async () => {
+  const { sb, calls } = client([new Error("reset"), json(202, { id: "vid_1", status: "processing" })]);
+  assert.equal((await sb.createVideo("s1", { maxCredits: 500, rightsConfirmed: true, intro: false })).id, "vid_1");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].headers["Idempotency-Key"], calls[1].headers["Idempotency-Key"]);
+  assert.deepEqual(JSON.parse(calls[1].body), { intro: false, max_credits: 500, rights_confirmed: true });
+});

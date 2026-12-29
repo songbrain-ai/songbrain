@@ -39,15 +39,23 @@ from .types import (
     Account,
     DeleteResult,
     DirectionCreated,
+    DirectorPlan,
+    DirectorPlanList,
     ExampleList,
+    LyricsUpdate,
     Mode,
     Pricing,
     RateLimitInfo,
+    Run,
+    RunList,
     Song,
     SongCreated,
     SongList,
     SongListItem,
     SongShotPlan,
+    ToolList,
+    Video,
+    VideoList,
     WebhookDeliveryList,
     WebhookTestResult,
 )
@@ -282,35 +290,9 @@ class Songbrain:
             WaitTimeout: The song was not done within ``timeout``. It keeps processing on the server.
             InsufficientCredits, RateLimited, SongbrainError: The API rejected the request.
         """
-        if file is not None and audio_url is not None:
-            raise ValueError("Pass exactly one of `file` or `audio_url`.")
-        if file is None and audio_url is None and not test:
-            raise ValueError("Pass exactly one of `file` or `audio_url` (or test=True).")
-
-        fields: Dict[str, str] = {}
-        for key, value in (("title", title), ("artist", artist), ("webhook_url", webhook_url),
-                           ("external_ref", external_ref), ("lyrics", lyrics), ("mode", mode)):
-            if value is not None:
-                fields[key] = value
-        headers = {IDEMPOTENCY_HEADER: idempotency_key or str(uuid.uuid4())}
-
-        if file is None:
-            body: Dict[str, Any] = dict(fields)
-            if audio_url is not None:
-                body = {"audio_url": audio_url, **fields}
-            if test:
-                body["test"] = True
-            created = self._request("POST", "/songs", json=body, headers=headers)
-        else:
-            if test:
-                fields["test"] = "true"
-            fh, name, close_after = self._open_upload(file, filename)
-            try:
-                mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
-                created = self._request("POST", "/songs", data=fields, files={"file": (name, fh, mime)}, headers=headers)
-            finally:
-                if close_after:
-                    fh.close()
+        fields = {"title": title, "artist": artist, "webhook_url": webhook_url, "external_ref": external_ref,
+                  "lyrics": lyrics, "mode": mode}
+        created = self._create("/songs", file, audio_url, filename, fields, test, idempotency_key)
 
         if not wait:
             return cast(SongCreated, created)
@@ -443,6 +425,230 @@ class Songbrain:
         """Delete a song's audio and analysis now. Raises a 409 ``still_processing`` error while it runs."""
         return cast(DeleteResult, self._request("DELETE", f"/songs/{quote(song_id, safe='')}"))
 
+    # ── single tools (API 2.0) ─────────────────────────────────────────────
+    def tools(self) -> ToolList:
+        """The single tools with their prices. No key needed."""
+        return cast(ToolList, self._request("GET", "/tools"))
+
+    def run_tools(
+        self,
+        tools: Union[str, Sequence[str]],
+        file: Optional[FileInput] = None,
+        *,
+        audio_url: Optional[str] = None,
+        title: Optional[str] = None,
+        lyrics: Optional[str] = None,
+        webhook_url: Optional[str] = None,
+        external_ref: Optional[str] = None,
+        filename: Optional[str] = None,
+        test: bool = False,
+        idempotency_key: Optional[str] = None,
+        wait: bool = True,
+        poll_interval: float = 3.0,
+        timeout: float = 300.0,
+    ) -> Run:
+        """Run one or more single tools on a song, for 1 to 5 credits each (20 checks a month are free).
+
+            run = sb.run_tools("tempo-key", "song.mp3")
+            print(run["results"]["tempo-key"]["tempo_bpm"])
+
+        Args:
+            tools: One tool id or several: ``"loudness"``, ``"tempo-key"``, ``"beat-grid"``, ``"best-moments"``,
+                ``"lyrics"``, ``"ai-detector"``. See :meth:`tools` for prices.
+            lyrics: Your exact words, for the ``lyrics`` tool.
+            wait: If ``True`` (default), poll until the run is done. If ``False``, return the 202 body.
+
+        The other arguments work as in :meth:`analyze`. Webhook events: ``run.done`` / ``run.failed``.
+        Check ``results[tool]["status"]``: one tool can fail (and is refunded) while the others are fine.
+        """
+        ids = [t.strip() for t in tools.split(",")] if isinstance(tools, str) else list(tools)
+        fields = {"title": title, "lyrics": lyrics, "webhook_url": webhook_url, "external_ref": external_ref}
+        created = self._create("/runs", file, audio_url, filename, fields, test, idempotency_key, tools=ids)
+        if not wait:
+            return cast(Run, created)
+        return cast(Run, self._until_done(created, self.get_run, "Run", "get_run", poll_interval, timeout))
+
+    def get_run(self, run_id: str) -> Run:
+        """A run: its status, then ``results`` with one entry per tool."""
+        return cast(Run, self._request("GET", f"/runs/{quote(run_id, safe='')}"))
+
+    def list_runs(self, limit: int = 20, starting_after: Optional[str] = None) -> RunList:
+        """One page of your runs, newest first, without their results."""
+        return cast(RunList, self._request("GET", "/runs", params={"limit": limit, "starting_after": starting_after}))
+
+    def delete_run(self, run_id: str) -> DeleteResult:
+        """Delete a run, its audio and its results now."""
+        return cast(DeleteResult, self._request("DELETE", f"/runs/{quote(run_id, safe='')}"))
+
+    @overload
+    def upgrade_run(
+        self,
+        run_id: str,
+        mode: Mode = ...,
+        *,
+        wait: Literal[True] = ...,
+        poll_interval: float = ...,
+        timeout: float = ...,
+    ) -> Song: ...
+
+    @overload
+    def upgrade_run(
+        self,
+        run_id: str,
+        mode: Mode = ...,
+        *,
+        wait: Literal[False],
+        poll_interval: float = ...,
+        timeout: float = ...,
+    ) -> SongCreated: ...
+
+    def upgrade_run(
+        self,
+        run_id: str,
+        mode: Mode = "full",
+        *,
+        wait: bool = True,
+        poll_interval: float = 5.0,
+        timeout: float = 300.0,
+    ) -> Union[Song, SongCreated]:
+        """Turn a finished run into a full song within 24 hours, without sending the audio again.
+
+        You pay the price of the mode minus what the run cost. The song keeps the run's id.
+        """
+        created = self._request("POST", f"/runs/{quote(run_id, safe='')}/upgrade", json={"mode": mode})
+        if not wait:
+            return cast(SongCreated, created)
+        return self._poll(created["id"], poll_interval=poll_interval, timeout=timeout)
+
+    # ── lyrics (API 2.0) ───────────────────────────────────────────────────
+    def correct_lyrics(
+        self, song_id: str, lyrics: str, *, wait: bool = True, poll_interval: float = 5.0, timeout: float = 300.0
+    ) -> Union[Song, LyricsUpdate]:
+        """Replace the transcribed words of a finished song with the right ones. Free, about a minute.
+
+        Send the whole lyrics, one line per sung line. With ``wait=True`` (default) you get the song with its
+        ``lyrics`` section; ``lyrics.update`` says how many words found their place. With ``wait=False``, or on a
+        test song (which keeps its example lyrics), you get the 202 body.
+
+        Raises:
+            AnalysisFailed: The words don't fit the song (code ``lyrics_failed``). The old lyrics stay.
+        """
+        created = self._request("PUT", f"/songs/{quote(song_id, safe='')}/lyrics", json={"lyrics": lyrics})
+        if not wait or created.get("status") == "done":
+            return cast(LyricsUpdate, created)
+        deadline = time.monotonic() + timeout
+        while True:
+            doc = self.get_song(song_id, include="lyrics")
+            update = cast(Dict[str, Any], doc.get("lyrics") or {}).get("update") or {}
+            if update.get("status") == "done":
+                return doc
+            if update.get("status") == "failed":
+                raise AnalysisFailed(song_id, "lyrics_failed",
+                                     update.get("reason") or "The new lyrics could not be placed. The old ones stay.",
+                                     cast(Dict[str, Any], doc))
+            self._pause(deadline, poll_interval, WaitTimeout(song_id, timeout))
+
+    # ── Video Director (API 2.0) ───────────────────────────────────────────
+    def create_director_plan(
+        self,
+        song_id: str,
+        *,
+        scope: Optional[Literal["clip", "full_song"]] = None,
+        format: Optional[str] = None,
+        length_sec: Optional[float] = None,
+        start_sec: Optional[float] = None,
+        look: Optional[str] = None,
+        brief: Optional[str] = None,
+        clip_lengths: Optional[Sequence[float]] = None,
+        webhook_url: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+        wait: bool = True,
+        poll_interval: float = 5.0,
+        timeout: float = 600.0,
+    ) -> DirectorPlan:
+        """Write a film plan for a finished song, for image-to-video models. Nothing is rendered.
+
+        25 credits for a clip, 50 for the whole song (``scope="full_song"``). A plan that fails is refunded.
+
+        Args:
+            format: ``"9:16"``, ``"16:9"`` … Default 9:16 for a clip, 16:9 for a full song.
+            length_sec: Clip only, 15 to 60 (default 45).
+            start_sec: Clip only. Default: around the best moment.
+            look: ``"live_action"`` (default), ``"anime"`` or your own words.
+            brief: What you want to see, up to 1,500 characters.
+            clip_lengths: The seconds your video model can render (default ``[5, 10]``). Sets every ``render_sec``.
+            wait: If ``True`` (default), poll until the plan is written. If ``False``, return the 202 body.
+        """
+        body = {"scope": scope, "format": format, "length_sec": length_sec, "start_sec": start_sec, "look": look,
+                "brief": brief, "clip_lengths": None if clip_lengths is None else list(clip_lengths),
+                "webhook_url": webhook_url}
+        created = self._order(f"/songs/{quote(song_id, safe='')}/director-plans", body, idempotency_key)
+        if not wait:
+            return cast(DirectorPlan, created)
+        return cast(DirectorPlan, self._until_done(created, self.get_director_plan, "Film plan", "get_director_plan",
+                                                   poll_interval, timeout))
+
+    def get_director_plan(self, plan_id: str) -> DirectorPlan:
+        """A film plan: its status, then ``plan``."""
+        return cast(DirectorPlan, self._request("GET", f"/director-plans/{quote(plan_id, safe='')}"))
+
+    def list_director_plans(self, song_id: str) -> DirectorPlanList:
+        """All film plans of a song, without the plans themselves."""
+        return cast(DirectorPlanList, self._request("GET", f"/songs/{quote(song_id, safe='')}/director-plans"))
+
+    # ── finished videos (API 2.0) ──────────────────────────────────────────
+    def create_video(
+        self,
+        song_id: str,
+        *,
+        max_credits: int,
+        rights_confirmed: bool,
+        kind: Optional[Literal["reel", "music_video"]] = None,
+        look: Optional[Literal["live_action", "anime"]] = None,
+        model: Optional[str] = None,
+        story: Optional[str] = None,
+        intro: Optional[bool] = None,
+        outro: Optional[bool] = None,
+        webhook_url: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+        wait: bool = False,
+        poll_interval: float = 20.0,
+        timeout: float = 5400.0,
+    ) -> Video:
+        """Order a finished film of a song: a reel (500 credits) or a music video (2,500, over 4 minutes 3,500).
+
+        This costs real money, so ``max_credits`` and ``rights_confirmed`` have no default. A reel takes about
+        15 minutes, a music video 15 to 30, longer when others are waiting. That is why ``wait`` is ``False``
+        here: use ``webhook_url`` (``video.done`` / ``video.failed``) or :meth:`get_video`. If the video can't be
+        made, the credits come back.
+
+        Args:
+            max_credits: The most you want to pay.
+            rights_confirmed: Must be ``True``: you hold the rights to use this song in a video.
+            kind: ``"reel"`` (default): 9:16, about 45 seconds. ``"music_video"``: the whole song in 16:9.
+            look: ``"live_action"`` (default) or ``"anime"``.
+            story: Your own idea, up to 600 characters. Leave it out and Songbrain finds one.
+            intro, outro: A card with the song's title and artist as you sent them. Off by default.
+
+        Raises:
+            SongbrainError: 403 ``copyright_match``, 409 ``price_above_max``, ``video_in_progress``,
+                ``lyrics_busy``, ``too_long`` … Nothing is charged then.
+        """
+        body = {"kind": kind, "look": look, "model": model, "story": story, "intro": intro, "outro": outro,
+                "max_credits": max_credits, "rights_confirmed": rights_confirmed, "webhook_url": webhook_url}
+        created = self._order(f"/songs/{quote(song_id, safe='')}/videos", body, idempotency_key)
+        if not wait:
+            return cast(Video, created)
+        return cast(Video, self._until_done(created, self.get_video, "Video", "get_video", poll_interval, timeout))
+
+    def get_video(self, video_id: str) -> Video:
+        """A video: its status and stage, then ``video`` with links that work for 24 hours."""
+        return cast(Video, self._request("GET", f"/videos/{quote(video_id, safe='')}"))
+
+    def list_videos(self, song_id: str) -> VideoList:
+        """All videos of a song, without their links."""
+        return cast(VideoList, self._request("GET", f"/songs/{quote(song_id, safe='')}/videos"))
+
     # ── account ────────────────────────────────────────────────────────────
     def account(self) -> Account:
         """Free songs left this month, credit balance and prices (``prices``: full, dna, add_direction)."""
@@ -451,6 +657,10 @@ class Songbrain:
     def pricing(self) -> Pricing:
         """Prices and limits. No key needed."""
         return cast(Pricing, self._request("GET", "/pricing"))
+
+    def status(self) -> Dict[str, Any]:
+        """Whether the API, the analysis and the webhooks are up. No key needed."""
+        return self._request("GET", "/status")
 
     # ── webhooks ───────────────────────────────────────────────────────────
     def test_webhook(self, url: str) -> WebhookTestResult:
@@ -493,6 +703,72 @@ class Songbrain:
         return cast(SongShotPlan, self._request("GET", f"/examples/{quote(example_id, safe='')}/shot-plan"))
 
     # ── internals ──────────────────────────────────────────────────────────
+    def _create(
+        self,
+        path: str,
+        file: Optional[FileInput],
+        audio_url: Optional[str],
+        filename: Optional[str],
+        optional: Mapping[str, Optional[str]],
+        test: bool,
+        idempotency_key: Optional[str],
+        tools: Optional[Sequence[str]] = None,
+    ) -> Dict[str, Any]:
+        """Send a song to ``path``, as JSON (URL, test) or as an upload."""
+        if file is not None and audio_url is not None:
+            raise ValueError("Pass exactly one of `file` or `audio_url`.")
+        if file is None and audio_url is None and not test:
+            raise ValueError("Pass exactly one of `file` or `audio_url` (or test=True).")
+        fields: Dict[str, str] = {k: v for k, v in optional.items() if v is not None}
+        headers = {IDEMPOTENCY_HEADER: idempotency_key or str(uuid.uuid4())}
+        if file is None:
+            body: Dict[str, Any] = dict(fields)
+            if audio_url is not None:
+                body = {"audio_url": audio_url, **fields}
+            if tools is not None:
+                body["tools"] = list(tools)
+            if test:
+                body["test"] = True
+            return self._request("POST", path, json=body, headers=headers)
+        if tools is not None:
+            fields["tools"] = ",".join(tools)
+        if test:
+            fields["test"] = "true"
+        fh, name, close_after = self._open_upload(file, filename)
+        try:
+            mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+            return self._request("POST", path, data=fields, files={"file": (name, fh, mime)}, headers=headers)
+        finally:
+            if close_after:
+                fh.close()
+
+    def _order(self, path: str, body: Mapping[str, Any], idempotency_key: Optional[str]) -> Dict[str, Any]:
+        clean = {k: v for k, v in body.items() if v is not None}
+        return self._request("POST", path, json=clean, headers={IDEMPOTENCY_HEADER: idempotency_key or str(uuid.uuid4())})
+
+    def _until_done(
+        self, created: Mapping[str, Any], get: Callable[[str], Any], what: str, getter: str,
+        poll_interval: float, timeout: float,
+    ) -> Any:
+        """Poll a run, film plan or video until it is done."""
+        ref = str(created["id"])
+        deadline = time.monotonic() + timeout
+        while True:
+            doc = get(ref)
+            if doc.get("status") == "done":
+                return doc
+            if doc.get("status") == "failed":
+                err = doc.get("error") or {}
+                raise AnalysisFailed(ref, err.get("code") or "failed",
+                                     err.get("message") or f"{what} failed. Paid credits were refunded.", doc)
+            self._pause(deadline, poll_interval, WaitTimeout(ref, timeout, what=what, getter=getter))
+
+    def _pause(self, deadline: float, poll_interval: float, late: WaitTimeout) -> None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise late
+        self._sleep(min(max(0.5, float(poll_interval)), remaining))
+
     @staticmethod
     def _open_upload(file: FileInput, filename: Optional[str]) -> Tuple[IO[bytes], str, bool]:
         close_after = False

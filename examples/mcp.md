@@ -28,6 +28,15 @@ https://api.songbrain.ai/v1/mcp/auth
 | `analyze_song` | yes | Start an analysis from a public audio URL. Optional `mode`: `full` (default, 25 credits) or `dna` (Song DNA only, 10 credits) |
 | `get_song` | yes | Status, then the document |
 | `add_video_direction` | yes | Add the story and shot plan to a finished `dna` song (15 credits), then poll `get_song` |
+| `list_tools` | no | The single checks with their prices |
+| `check_song` | yes | Run one or more single checks on a public audio URL (1 to 5 credits each) |
+| `get_run` | yes | Status of a check, then one result per tool |
+| `upgrade_run` | yes | Turn a check into the full song analysis within 24 hours |
+| `correct_lyrics` | yes | Replace misheard words with the right ones (free) |
+| `create_director_plan` | yes | A film plan for image-to-video models (25 or 50 credits) |
+| `get_director_plan` | yes | Status, then the plan |
+| `make_video` | yes | Film a finished song: a reel ($10) or a music video (from $50). The assistant tells you the price first |
+| `get_video` | yes | Status, then the download links |
 | `get_account` | yes | Free songs left, credits |
 
 Over MCP, songs come from a public URL (`analyze_song`). To upload local files, use the API or an SDK.

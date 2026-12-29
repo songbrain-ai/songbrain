@@ -131,6 +131,36 @@ for (const s of song.shot_plan?.clip?.scenes ?? []) {
 
 `analyze()` uploads, waits until the song is done and returns the full document. Pass `wait=False` (Python) or `wait: false` (JS) to get the id right away, then use a webhook or `get_song` / `getSong` later.
 
+## Building blocks (API 2.0)
+
+| What | Python / JS | Price |
+|---|---|---|
+| Single tools: loudness, tempo and key, beat grid, best moments, timed lyrics, AI song detector | `run_tools` / `runTools` | 1 to 5 credits each, about $0.02 to $0.10. 20 checks a month are free |
+| Full song analysis | `analyze` | 10 or 25 credits, about $0.20 or $0.50. 5 songs a month are free |
+| Film plan for your own video model | `create_director_plan` / `createDirectorPlan` | 25 credits per clip, 50 per full song, about $0.50 or $1 |
+| Finished video | `create_video` / `createVideo` | reel 500 credits ($10), music video 2,500 ($50), over 4 minutes 3,500 ($70) |
+
+```python
+# one tool, or several on the same upload
+run = sb.run_tools(["tempo-key", "beat-grid"], "song.mp3")
+print(run["results"]["tempo-key"]["tempo_bpm"])
+song = sb.upgrade_run(run["id"])                    # the full analysis later, you only pay the difference
+
+# wrong words in the transcription? Put them right before you make a video (free)
+sb.correct_lyrics(song["id"], open("lyrics.txt", encoding="utf-8").read())
+
+# a film plan for your own image-to-video model
+plan = sb.create_director_plan(song["id"], length_sec=30, look="anime", clip_lengths=[5, 10])
+for s in plan["plan"]["scenes"]:
+    print(s["start_sec"], s["render_sec"], s["start_image_prompt"], s["video_prompt"])
+
+# or the finished film
+video = sb.create_video(song["id"], kind="reel", look="anime", max_credits=500, rights_confirmed=True)
+video = sb.get_video(video["id"])                   # "processing" with a stage, then video["video"]["url"]
+```
+
+`create_video` does not wait by default: a reel takes about 15 minutes, a music video 15 to 30, longer when others are waiting. Use a `webhook_url` (`video.done` / `video.failed`) or ask again later. A copyright check runs before anything is charged, and if a video can't be made the credits come back. The scenes are filmed with Kling 4.5 (Preview). There is no Songbrain logo in the video; a title card at the start or the end is off unless you switch it on. On a test song a video is free and instant: an example film.
+
 ## Two modes
 
 Every song is analysed in one of two modes. Use `dna` when you only need the data, or to sort many songs first. Then add the video direction to the ones you pick. `dna` plus the direction costs the same as `full`.
@@ -263,11 +293,11 @@ Requests with a key return `X-RateLimit-Limit` (requests per minute, currently 1
 
 ## User-Agent and coding agents
 
-The SDKs send `songbrain-python/<version>` or `songbrain-js/<version>` as User-Agent. Since 0.3.3, inside a coding agent's shell (Claude Code, Cursor, Gemini CLI, Codex, opencode, Augment) they append the agent's name, for example `songbrain-js/0.4.0 (agent: claude-code)`. The name comes from environment variables those tools set themselves (`AI_AGENT`, `CLAUDECODE`, `CURSOR_AGENT` …); nothing else from your environment is sent. Browsers never send it. Set `SONGBRAIN_NO_AGENT_HINT=1` to turn it off.
+The SDKs send `songbrain-python/<version>` or `songbrain-js/<version>` as User-Agent. Since 0.3.3, inside a coding agent's shell (Claude Code, Cursor, Gemini CLI, Codex, opencode, Augment) they append the agent's name, for example `songbrain-js/0.5.0 (agent: claude-code)`. The name comes from environment variables those tools set themselves (`AI_AGENT`, `CLAUDECODE`, `CURSOR_AGENT` …); nothing else from your environment is sent. Browsers never send it. Set `SONGBRAIN_NO_AGENT_HINT=1` to turn it off.
 
 ## Webhooks
 
-Pass `webhook_url` when you create a song. Songbrain POSTs `song.done` or `song.failed`, and `account.low_balance` when you run low:
+Pass `webhook_url` when you create a song. Songbrain POSTs `song.done` or `song.failed`, and `account.low_balance` when you run low. Runs, film plans and videos send `run.*`, `director_plan.*` and `video.*` (`done` or `failed`):
 
 ```json
 {"id": "evt_…", "type": "song.done", "created": 1791200000, "livemode": true, "data": {"id": "…", "status": "done", "mode": "full", "external_ref": "…"}}
@@ -284,7 +314,7 @@ Receivers: [cookbook/webhook_receiver_fastapi.py](cookbook/webhook_receiver_fast
 
 ## MCP
 
-Songbrain runs a remote MCP server at `https://api.songbrain.ai/v1/mcp` (streamable HTTP). It works in Claude Code, Claude Desktop, Cursor and other MCP clients. Without a key you get the example tools. With a key you can analyse songs from a URL (`analyze_song`, with an optional `mode`) and add the video direction to a `dna` song (`add_video_direction`).
+Songbrain runs a remote MCP server at `https://api.songbrain.ai/v1/mcp` (streamable HTTP). It works in Claude Code, Claude Desktop, Cursor and other MCP clients. Without a key you get the example tools. With a key it has 17 tools: analyse a song from a URL (`analyze_song`), run single checks (`check_song`), correct lyrics, write a film plan (`create_director_plan`) or have the finished video made (`make_video`; your assistant tells you the price first).
 
 ```bash
 claude mcp add --transport http songbrain https://api.songbrain.ai/v1/mcp \

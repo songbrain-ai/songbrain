@@ -2,7 +2,7 @@
   "info": {
     "name": "Songbrain API",
     "_postman_id": "2b0f3d2e-7c1a-4f0e-9b8d-5e6a1c4d7f90",
-    "description": "Song in, video plan out. The Songbrain API v1: song DNA, beat grid, best moments, timed lyrics, story and a beat-synced shot plan.\n\n1. Set the collection variable `apiKey` to your key (`sb_live_…`, https://app.songbrain.ai/developers). The Examples folder, Pricing and Status need no key.\n2. Start with **Songs → Create song (test mode)**: free, no audio, done right away.\n\nEvery response has a `Songbrain-Request-Id` header; requests with a key also return `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`. Errors look like `{\"error\": {\"code\", \"message\", \"request_id\"}}`.\n\nDocs: https://www.songbrain.ai/docs/api · OpenAPI: https://api.songbrain.ai/v1/openapi.json · Changelog: https://www.songbrain.ai/docs/api/changelog",
+    "description": "Song in, video out. The Songbrain API v1 (2.0): single tools, song DNA, beat grid, best moments, timed lyrics, shot plans, film plans and finished videos.\n\n1. Set the collection variable `apiKey` to your key (`sb_live_…`, https://app.songbrain.ai/developers). The Examples folder, Pricing and Status need no key.\n2. Start with **Songs → Create song (test mode)**: free, no audio, done right away.\n\nEvery response has a `Songbrain-Request-Id` header; requests with a key also return `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`. Errors look like `{\"error\": {\"code\", \"message\", \"request_id\"}}`.\n\nDocs: https://www.songbrain.ai/docs/api · OpenAPI: https://api.songbrain.ai/v1/openapi.json · Changelog: https://www.songbrain.ai/docs/api/changelog",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -32,6 +32,24 @@
       "value": "",
       "type": "string",
       "description": "Set automatically by the create requests."
+    },
+    {
+      "key": "runId",
+      "value": "",
+      "type": "string",
+      "description": "Set automatically."
+    },
+    {
+      "key": "planId",
+      "value": "",
+      "type": "string",
+      "description": "Set automatically."
+    },
+    {
+      "key": "videoId",
+      "value": "",
+      "type": "string",
+      "description": "Set automatically."
     },
     {
       "key": "nextCursor",
@@ -399,6 +417,39 @@
           ]
         },
         {
+          "name": "Correct lyrics",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/songs/{{songId}}/lyrics",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "songs",
+                "{{songId}}",
+                "lyrics"
+              ]
+            },
+            "description": "Replace misheard words with the right ones, one line per sung line. Free, takes about a minute. `lyrics.update` on the song says how it went.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"lyrics\": \"First sung line\\nSecond sung line\\nThird sung line\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
           "name": "List songs",
           "request": {
             "method": "GET",
@@ -494,6 +545,451 @@
               ]
             },
             "description": "Deletes audio and analysis now. 409 `still_processing` while it runs."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tools & runs",
+      "description": "Single checks for 1 to 5 credits each, 20 a month are free. Send `\"test\": true` for an instant sample answer.",
+      "item": [
+        {
+          "name": "List tools",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tools",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tools"
+              ]
+            },
+            "description": "All tools with prices.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Run tools (test mode)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}",
+                "description": "Retries with the same key return the same answer (24 h). Postman makes a new one per send."
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/runs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "runs"
+              ]
+            },
+            "description": "Free sample answer, no audio needed.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tools\": [\n    \"tempo-key\",\n    \"beat-grid\"\n  ],\n  \"test\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.id) pm.collectionVariables.set('runId', body.id);",
+                  "pm.test('202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Run one tool (upload)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}",
+                "description": "Retries with the same key return the same answer (24 h). Postman makes a new one per send."
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tools/tempo-key",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tools",
+                "tempo-key"
+              ]
+            },
+            "description": "loudness, tempo-key, beat-grid, best-moments, lyrics or ai-detector. Pick the file in the Body tab.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": []
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.id) pm.collectionVariables.set('runId', body.id);",
+                  "pm.test('202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Run tools from URL",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}",
+                "description": "Retries with the same key return the same answer (24 h). Postman makes a new one per send."
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/runs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "runs"
+              ]
+            },
+            "description": "Several tools on one song.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"audio_url\": \"https://example.com/song.mp3\",\n  \"tools\": [\n    \"tempo-key\",\n    \"best-moments\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.id) pm.collectionVariables.set('runId', body.id);",
+                  "pm.test('202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get run",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/runs/{{runId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "runs",
+                "{{runId}}"
+              ]
+            },
+            "description": "Status, then one result per tool."
+          }
+        },
+        {
+          "name": "Upgrade run to a full song",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/runs/{{runId}}/upgrade",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "runs",
+                "{{runId}}",
+                "upgrade"
+              ]
+            },
+            "description": "Within 24 hours, without sending the audio again. You pay the price of the mode minus what the run cost.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mode\": \"full\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "List runs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/runs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "runs"
+              ]
+            },
+            "description": "Newest first, without results."
+          }
+        },
+        {
+          "name": "Delete run",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/runs/{{runId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "runs",
+                "{{runId}}"
+              ]
+            },
+            "description": "Deletes the audio and the results now."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Video Director",
+      "description": "Film plans for image-to-video models. 25 credits per clip, 50 per full song. On a test song free and instant.",
+      "item": [
+        {
+          "name": "Create film plan",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}",
+                "description": "Retries with the same key return the same answer (24 h). Postman makes a new one per send."
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/songs/{{songId}}/director-plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "songs",
+                "{{songId}}",
+                "director-plans"
+              ]
+            },
+            "description": "Needs a finished song. Every field is optional.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scope\": \"clip\",\n  \"length_sec\": 30,\n  \"look\": \"anime\",\n  \"clip_lengths\": [\n    5,\n    10\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.id) pm.collectionVariables.set('planId', body.id);",
+                  "pm.test('202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get film plan",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/director-plans/{{planId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "director-plans",
+                "{{planId}}"
+              ]
+            },
+            "description": "Status, then the plan."
+          }
+        },
+        {
+          "name": "List film plans of a song",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/songs/{{songId}}/director-plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "songs",
+                "{{songId}}",
+                "director-plans"
+              ]
+            },
+            "description": "Without the plans themselves."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Videos",
+      "description": "Finished films. **These cost real money on a real song:** reel 500 credits ($10), music video 2,500 ($50), over 4 minutes 3,500 ($70). On a test song free and instant.",
+      "item": [
+        {
+          "name": "Order video",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}",
+                "description": "Retries with the same key return the same answer (24 h). Postman makes a new one per send."
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/songs/{{songId}}/videos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "songs",
+                "{{songId}}",
+                "videos"
+              ]
+            },
+            "description": "`kind`: reel or music_video. `look`: live_action or anime. `rights_confirmed` must be true: you hold the rights to use this song in a video. It is false here on purpose.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"reel\",\n  \"look\": \"anime\",\n  \"max_credits\": 500,\n  \"rights_confirmed\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.id) pm.collectionVariables.set('videoId', body.id);",
+                  "pm.test('202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get video",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/videos/{{videoId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "videos",
+                "{{videoId}}"
+              ]
+            },
+            "description": "Status and stage, then signed links that work for 24 hours."
+          }
+        },
+        {
+          "name": "List videos of a song",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/songs/{{songId}}/videos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "songs",
+                "{{songId}}",
+                "videos"
+              ]
+            },
+            "description": "Without the links."
           }
         }
       ]

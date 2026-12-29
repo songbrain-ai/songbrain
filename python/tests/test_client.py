@@ -635,3 +635,78 @@ def test_agent_hint_opt_out(monkeypatch):
     sb, sess = _client([_resp(body={"object": "list", "data": []})])
     sb.examples()
     assert "agent" not in sess.calls[0][2]["headers"]["User-Agent"]
+
+
+# ── API 2.0 ────────────────────────────────────────────────────────────────
+def test_run_tools_json_upload_and_wait():
+    done = {"id": "r1", "status": "done", "results": {"tempo-key": {"status": "done", "tempo_bpm": 120.0}}}
+    sb, sess = _client([_resp(202, {"id": "r1", "status": "processing"}), _resp(body={"id": "r1", "status": "processing"}),
+                        _resp(body=done)])
+    assert sb.run_tools("tempo-key, beat-grid", audio_url="https://example.com/a.mp3") == done
+    method, url, kw = sess.calls[0]
+    assert (method, url.rsplit("/v1", 1)[1]) == ("POST", "/runs")
+    assert kw["json"] == {"audio_url": "https://example.com/a.mp3", "tools": ["tempo-key", "beat-grid"]}
+    assert kw["headers"]["Idempotency-Key"]
+
+    sb, sess = _client([_resp(202, {"id": "r2", "status": "processing"})])
+    sb.run_tools(["loudness", "lyrics"], b"ID3" + b"0" * 40, lyrics="la la", wait=False)
+    assert sess.calls[0][2]["data"] == {"lyrics": "la la", "tools": "loudness,lyrics"}
+    with pytest.raises(ValueError):
+        sb.run_tools("loudness")
+
+
+def test_run_failure_and_timeout_name_the_run():
+    failed = {"id": "r1", "status": "failed", "error": {"code": "check_failed", "message": "The check failed."}}
+    sb, _ = _client([_resp(202, {"id": "r1"}), _resp(body=failed)])
+    with pytest.raises(AnalysisFailed) as e:
+        sb.run_tools("loudness", test=True)
+    assert (e.value.song_id, e.value.code) == ("r1", "check_failed")
+    sb, _ = _client([_resp(202, {"id": "r1"}), _resp(body={"id": "r1", "status": "processing"})])
+    with pytest.raises(WaitTimeout, match=r"Run r1 .*get_run"):
+        sb.run_tools("loudness", test=True, timeout=0)
+
+
+def test_upgrade_run_is_not_resent_after_a_lost_connection():
+    sb, sess = _client([requests.ConnectionError("reset")])
+    with pytest.raises(SongbrainError):
+        sb.upgrade_run("r1")
+    assert len(sess.calls) == 1
+    sb, sess = _client([_resp(202, {"id": "r1", "status": "processing"}), _resp(body={"id": "r1", "status": "done"})])
+    assert sb.upgrade_run("r1", "dna")["status"] == "done"
+    assert sess.calls[0][2]["json"] == {"mode": "dna"}
+
+
+def test_correct_lyrics_waits_for_the_update():
+    song = {"id": "s1", "status": "done", "lyrics": {"update": {"status": "done", "words_placed": 9}}}
+    busy = {"id": "s1", "status": "done", "lyrics": {"update": {"status": "processing"}}}
+    sb, sess = _client([_resp(202, {"song_id": "s1", "status": "processing"}), _resp(body=busy), _resp(body=song)])
+    assert sb.correct_lyrics("s1", "one\ntwo") == song
+    assert sess.calls[0][0] == "PUT" and sess.calls[0][2]["json"] == {"lyrics": "one\ntwo"}
+    bad = {"id": "s1", "lyrics": {"update": {"status": "failed", "reason": "no match"}}}
+    sb, _ = _client([_resp(202, {"song_id": "s1", "status": "processing"}), _resp(body=bad)])
+    with pytest.raises(AnalysisFailed, match="no match"):
+        sb.correct_lyrics("s1", "x")
+
+
+def test_director_plan_sends_only_what_you_set():
+    sb, sess = _client([_resp(202, {"id": "p1", "status": "processing"}), _resp(body={"id": "p1", "status": "done", "plan": {}})])
+    assert sb.create_director_plan("s1", length_sec=30, clip_lengths=(5, 10))["status"] == "done"
+    assert sess.calls[0][1].endswith("/songs/s1/director-plans")
+    assert sess.calls[0][2]["json"] == {"length_sec": 30, "clip_lengths": [5, 10]}
+    assert sess.calls[1][1].endswith("/director-plans/p1")
+
+
+def test_create_video_needs_price_and_rights_and_does_not_wait():
+    sb, sess = _client([_resp(202, {"id": "vid_1", "status": "processing"})])
+    with pytest.raises(TypeError):
+        sb.create_video("s1")
+    assert sb.create_video("s1", max_credits=500, rights_confirmed=True, intro=False)["id"] == "vid_1"
+    assert len(sess.calls) == 1
+    assert sess.calls[0][2]["json"] == {"intro": False, "max_credits": 500, "rights_confirmed": True}
+
+
+def test_create_video_retry_keeps_the_key():
+    sb, sess = _client([requests.ConnectionError("reset"), _resp(202, {"id": "vid_1", "status": "processing"})])
+    sb.create_video("s1", max_credits=500, rights_confirmed=True)
+    keys = [c[2]["headers"]["Idempotency-Key"] for c in sess.calls if c[0] == "POST"]
+    assert len(keys) == 2 and keys[0] == keys[1]

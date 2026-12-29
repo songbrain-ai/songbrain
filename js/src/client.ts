@@ -11,16 +11,25 @@ import type {
   Account,
   DeleteResult,
   DirectionCreated,
+  DirectorPlan,
+  DirectorPlanList,
   ExampleList,
+  LyricsUpdate,
   Mode,
   Pricing,
   RateLimitInfo,
+  Run,
+  RunList,
   SectionName,
   Song,
   SongCreated,
   SongList,
   SongListItem,
   SongShotPlan,
+  ToolId,
+  ToolList,
+  Video,
+  VideoList,
   WebhookDeliveryList,
   WebhookTestResult,
 } from "./types.js";
@@ -129,6 +138,80 @@ export interface ExampleOptions extends GetSongOptions {
 
 export interface AddDirectionOptions extends WaitOptions {
   /** Wait until the direction is there and return the full document (default true). */
+  wait?: boolean;
+}
+
+export interface RunToolsOptions extends WaitOptions {
+  /** One tool id or several. See `tools()` for prices. */
+  tools: (ToolId | (string & {})) | (ToolId | (string & {}))[];
+  /** A Blob/File, a Buffer or bytes, or a local file path. Pass this or `audioUrl`. */
+  file?: FileInput;
+  audioUrl?: string;
+  title?: string;
+  /** Your exact words, for the `lyrics` tool. */
+  lyrics?: string;
+  /** Receives `run.done` / `run.failed`. */
+  webhookUrl?: string;
+  externalRef?: string;
+  filename?: string;
+  /** Instant sample answer, never charged. No audio needed. */
+  test?: boolean;
+  idempotencyKey?: string;
+  /** Wait until the run is done (default true). */
+  wait?: boolean;
+}
+
+export interface UpgradeRunOptions extends WaitOptions {
+  /** Default "full". */
+  mode?: Mode;
+  /** Wait until the song is done and return the full document (default true). */
+  wait?: boolean;
+}
+
+export interface CorrectLyricsOptions extends WaitOptions {
+  /** Wait until the words are placed and return the song with its `lyrics` (default true). */
+  wait?: boolean;
+}
+
+export interface DirectorPlanOptions extends WaitOptions {
+  /** "clip" (default, 25 credits) or "full_song" (50 credits). */
+  scope?: "clip" | "full_song";
+  /** Default 9:16 for a clip, 16:9 for a full song. */
+  format?: string;
+  /** Clip only, 15 to 60. Default 45. */
+  lengthSec?: number;
+  /** Clip only. Default: around the best moment. */
+  startSec?: number;
+  /** "live_action" (default), "anime" or your own words. */
+  look?: string;
+  /** What you want to see, up to 1,500 characters. */
+  brief?: string;
+  /** The seconds your video model can render. Default [5, 10]. Sets every `render_sec`. */
+  clipLengths?: number[];
+  webhookUrl?: string;
+  idempotencyKey?: string;
+  /** Wait until the plan is written (default true). */
+  wait?: boolean;
+}
+
+export interface CreateVideoOptions extends WaitOptions {
+  /** The most you want to pay. Reel 500 credits, music video 2,500, over 4 minutes 3,500. */
+  maxCredits: number;
+  /** Must be true: you hold the rights to use this song in a video. */
+  rightsConfirmed: boolean;
+  /** "reel" (default): 9:16, about 45 seconds. "music_video": the whole song in 16:9. */
+  kind?: "reel" | "music_video";
+  look?: "live_action" | "anime";
+  model?: string;
+  /** Your own idea, up to 600 characters. Leave it out and Songbrain finds one. */
+  story?: string;
+  /** A card with the song's title and artist as you sent them. Off by default. */
+  intro?: boolean;
+  outro?: boolean;
+  /** Receives `video.done` / `video.failed`. */
+  webhookUrl?: string;
+  idempotencyKey?: string;
+  /** Wait until the film is finished. Default false: it takes 15 to 30 minutes, longer when others are waiting. */
   wait?: boolean;
 }
 
@@ -266,40 +349,14 @@ export class Songbrain {
   analyze(options: AnalyzeOptions & { wait?: true }): Promise<Song>;
   analyze(options: AnalyzeOptions): Promise<Song | SongCreated>;
   async analyze(options: AnalyzeOptions): Promise<Song | SongCreated> {
-    const { file, audioUrl, test } = options;
-    if (file !== undefined && audioUrl !== undefined) {
-      throw new TypeError("Pass exactly one of `file` or `audioUrl`.");
-    }
-    if (file === undefined && audioUrl === undefined && !test) {
-      throw new TypeError("Pass exactly one of `file` or `audioUrl` (or `test: true`).");
-    }
-    const fields: Record<string, string> = {};
-    if (options.title !== undefined) fields.title = options.title;
-    if (options.artist !== undefined) fields.artist = options.artist;
-    if (options.webhookUrl !== undefined) fields.webhook_url = options.webhookUrl;
-    if (options.externalRef !== undefined) fields.external_ref = options.externalRef;
-    if (options.lyrics !== undefined) fields.lyrics = options.lyrics;
-    if (options.mode !== undefined) fields.mode = options.mode;
-    const headers = { [IDEMPOTENCY_HEADER]: options.idempotencyKey || (await newIdempotencyKey()) };
-
-    let created: SongCreated;
-    if (file === undefined) {
-      const json: Json = audioUrl !== undefined ? { audio_url: audioUrl, ...fields } : { ...fields };
-      if (test) json.test = true;
-      created = await this.request<SongCreated>("POST", "/songs", { json, headers });
-    } else {
-      if (test) fields.test = "true";
-      const { blob, name } = await toUpload(file, options.filename);
-      created = await this.request<SongCreated>("POST", "/songs", {
-        headers,
-        form: () => {
-          const form = new FormData();
-          form.append("file", blob, name);
-          for (const [k, v] of Object.entries(fields)) form.append(k, v);
-          return form;
-        },
-      });
-    }
+    const created = await this.create<SongCreated>("/songs", options, {
+      title: options.title,
+      artist: options.artist,
+      webhook_url: options.webhookUrl,
+      external_ref: options.externalRef,
+      lyrics: options.lyrics,
+      mode: options.mode,
+    });
     if (options.wait === false) return created;
     return this.waitFor(created.id, {
       pollIntervalMs: options.pollIntervalMs,
@@ -406,6 +463,157 @@ export class Songbrain {
     return this.request<DeleteResult>("DELETE", `/songs/${encodeURIComponent(songId)}`);
   }
 
+  // ── single tools (API 2.0) ───────────────────────────────────────────────
+
+  /** The single tools with their prices. No key needed. */
+  tools(): Promise<ToolList> {
+    return this.request<ToolList>("GET", "/tools");
+  }
+
+  /**
+   * Run one or more single tools on a song, for 1 to 5 credits each (20 checks a month are free).
+   *
+   * ```ts
+   * const run = await sb.runTools({ tools: "tempo-key", file: "song.mp3" });
+   * console.log(run.results?.["tempo-key"]?.tempo_bpm);
+   * ```
+   *
+   * Check each result's `status`: one tool can fail (and is refunded) while the others are fine.
+   */
+  async runTools(options: RunToolsOptions): Promise<Run> {
+    const tools = typeof options.tools === "string" ? options.tools.split(",").map((t) => t.trim()) : options.tools;
+    const created = await this.create<Run>("/runs", options, {
+      title: options.title,
+      lyrics: options.lyrics,
+      webhook_url: options.webhookUrl,
+      external_ref: options.externalRef,
+    }, tools);
+    if (options.wait === false) return created;
+    return this.untilDone(created.id, (id) => this.getRun(id), ["Run", "getRun"], options, 3_000, 300_000);
+  }
+
+  /** A run: its status, then `results` with one entry per tool. */
+  getRun(runId: string): Promise<Run> {
+    return this.request<Run>("GET", `/runs/${encodeURIComponent(runId)}`);
+  }
+
+  /** One page of your runs, newest first, without their results. */
+  listRuns(options: ListSongsOptions = {}): Promise<RunList> {
+    return this.request<RunList>("GET", "/runs", {
+      query: { limit: String(options.limit ?? 20), starting_after: options.startingAfter },
+    });
+  }
+
+  /** Delete a run, its audio and its results now. */
+  deleteRun(runId: string): Promise<DeleteResult> {
+    return this.request<DeleteResult>("DELETE", `/runs/${encodeURIComponent(runId)}`);
+  }
+
+  /**
+   * Turn a finished run into a full song within 24 hours, without sending the audio again.
+   * You pay the price of the mode minus what the run cost. The song keeps the run's id.
+   */
+  upgradeRun(runId: string, options: UpgradeRunOptions & { wait: false }): Promise<SongCreated>;
+  upgradeRun(runId: string, options?: UpgradeRunOptions & { wait?: true }): Promise<Song>;
+  upgradeRun(runId: string, options?: UpgradeRunOptions): Promise<Song | SongCreated>;
+  async upgradeRun(runId: string, options: UpgradeRunOptions = {}): Promise<Song | SongCreated> {
+    const created = await this.request<SongCreated>("POST", `/runs/${encodeURIComponent(runId)}/upgrade`, {
+      json: { mode: options.mode ?? "full" },
+    });
+    if (options.wait === false) return created;
+    return this.poll(created.id, options, false);
+  }
+
+  // ── lyrics (API 2.0) ─────────────────────────────────────────────────────
+
+  /**
+   * Replace the transcribed words of a finished song with the right ones. Free, about a minute.
+   * Send the whole lyrics, one line per sung line. Resolves to the song with its `lyrics` section;
+   * with `wait: false`, or on a test song (which keeps its example lyrics), to the 202 body.
+   * Throws `AnalysisFailed` (code "lyrics_failed") if the words don't fit; the old lyrics stay.
+   */
+  async correctLyrics(songId: string, lyrics: string, options: CorrectLyricsOptions = {}): Promise<Song | LyricsUpdate> {
+    const created = await this.request<LyricsUpdate>("PUT", `/songs/${encodeURIComponent(songId)}/lyrics`, { json: { lyrics } });
+    if (options.wait === false || created.status === "done") return created;
+    const timeoutMs = options.timeoutMs ?? 300_000;
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const doc = await this.getSong(songId, { include: ["lyrics"] });
+      const update = (doc.lyrics as { update?: { status?: string; reason?: string } } | undefined)?.update;
+      if (update?.status === "done") return doc;
+      if (update?.status === "failed") {
+        throw new AnalysisFailed(songId, "lyrics_failed", update.reason ?? "The new lyrics could not be placed. The old ones stay.", doc);
+      }
+      await this.pause(deadline, options.pollIntervalMs ?? 5_000, new WaitTimeout(songId, timeoutMs));
+    }
+  }
+
+  // ── Video Director (API 2.0) ─────────────────────────────────────────────
+
+  /**
+   * Write a film plan for a finished song, for image-to-video models. Nothing is rendered.
+   * 25 credits for a clip, 50 for the whole song. A plan that fails is refunded.
+   */
+  async createDirectorPlan(songId: string, options: DirectorPlanOptions = {}): Promise<DirectorPlan> {
+    const created = await this.order<DirectorPlan>(`/songs/${encodeURIComponent(songId)}/director-plans`, {
+      scope: options.scope,
+      format: options.format,
+      length_sec: options.lengthSec,
+      start_sec: options.startSec,
+      look: options.look,
+      brief: options.brief,
+      clip_lengths: options.clipLengths,
+      webhook_url: options.webhookUrl,
+    }, options.idempotencyKey);
+    if (options.wait === false) return created;
+    return this.untilDone(created.id, (id) => this.getDirectorPlan(id), ["Film plan", "getDirectorPlan"], options, 5_000, 600_000);
+  }
+
+  /** A film plan: its status, then `plan`. */
+  getDirectorPlan(planId: string): Promise<DirectorPlan> {
+    return this.request<DirectorPlan>("GET", `/director-plans/${encodeURIComponent(planId)}`);
+  }
+
+  /** All film plans of a song, without the plans themselves. */
+  listDirectorPlans(songId: string): Promise<DirectorPlanList> {
+    return this.request<DirectorPlanList>("GET", `/songs/${encodeURIComponent(songId)}/director-plans`);
+  }
+
+  // ── finished videos (API 2.0) ────────────────────────────────────────────
+
+  /**
+   * Order a finished film of a song: a reel (500 credits) or a music video (2,500, over 4 minutes 3,500).
+   * This costs real money, so `maxCredits` and `rightsConfirmed` are required. It takes 15 to 30 minutes,
+   * so this resolves to the 202 body unless you pass `wait: true`. If the video can't be made, the credits come back.
+   * Throws `SongbrainError` 403 `copyright_match`, 409 `price_above_max`, `video_in_progress`, `lyrics_busy`,
+   * `too_long` … before anything is charged.
+   */
+  async createVideo(songId: string, options: CreateVideoOptions): Promise<Video> {
+    const created = await this.order<Video>(`/songs/${encodeURIComponent(songId)}/videos`, {
+      kind: options.kind,
+      look: options.look,
+      model: options.model,
+      story: options.story,
+      intro: options.intro,
+      outro: options.outro,
+      max_credits: options.maxCredits,
+      rights_confirmed: options.rightsConfirmed,
+      webhook_url: options.webhookUrl,
+    }, options.idempotencyKey);
+    if (!options.wait) return created;
+    return this.untilDone(created.id, (id) => this.getVideo(id), ["Video", "getVideo"], options, 20_000, 5_400_000);
+  }
+
+  /** A video: its status and stage, then `video` with links that work for 24 hours. */
+  getVideo(videoId: string): Promise<Video> {
+    return this.request<Video>("GET", `/videos/${encodeURIComponent(videoId)}`);
+  }
+
+  /** All videos of a song, without their links. */
+  listVideos(songId: string): Promise<VideoList> {
+    return this.request<VideoList>("GET", `/songs/${encodeURIComponent(songId)}/videos`);
+  }
+
   // ── account ──────────────────────────────────────────────────────────────
 
   /** Free songs left this month, credit balance and prices (`prices`: full, dna, add_direction). */
@@ -416,6 +624,11 @@ export class Songbrain {
   /** Prices and limits. No key needed. */
   pricing(): Promise<Pricing> {
     return this.request<Pricing>("GET", "/pricing");
+  }
+
+  /** Whether the API, the analysis and the webhooks are up. No key needed. */
+  status(): Promise<Record<string, unknown>> {
+    return this.request<Record<string, unknown>>("GET", "/status");
   }
 
   // ── webhooks ─────────────────────────────────────────────────────────────
@@ -459,12 +672,82 @@ export class Songbrain {
 
   // ── internals ────────────────────────────────────────────────────────────
 
+  /** Send a song to `path`, as JSON (URL, test) or as an upload. */
+  private async create<T>(
+    path: string,
+    options: Pick<AnalyzeOptions, "file" | "audioUrl" | "filename" | "test" | "idempotencyKey">,
+    optional: Record<string, string | undefined>,
+    tools?: string[],
+  ): Promise<T> {
+    const { file, audioUrl, test } = options;
+    if (file !== undefined && audioUrl !== undefined) {
+      throw new TypeError("Pass exactly one of `file` or `audioUrl`.");
+    }
+    if (file === undefined && audioUrl === undefined && !test) {
+      throw new TypeError("Pass exactly one of `file` or `audioUrl` (or `test: true`).");
+    }
+    const fields: Record<string, string> = {};
+    for (const [k, v] of Object.entries(optional)) if (v !== undefined) fields[k] = v;
+    const headers = { [IDEMPOTENCY_HEADER]: options.idempotencyKey || (await newIdempotencyKey()) };
+    if (file === undefined) {
+      const json: Json = audioUrl !== undefined ? { audio_url: audioUrl, ...fields } : { ...fields };
+      if (tools) json.tools = tools;
+      if (test) json.test = true;
+      return this.request<T>("POST", path, { json, headers });
+    }
+    if (tools) fields.tools = tools.join(",");
+    if (test) fields.test = "true";
+    const { blob, name } = await toUpload(file, options.filename);
+    return this.request<T>("POST", path, {
+      headers,
+      form: () => {
+        const form = new FormData();
+        form.append("file", blob, name);
+        for (const [k, v] of Object.entries(fields)) form.append(k, v);
+        return form;
+      },
+    });
+  }
+
+  /** POST an order as JSON (undefined fields drop out) with an Idempotency-Key. */
+  private async order<T>(path: string, json: Json, idempotencyKey?: string): Promise<T> {
+    const headers = { [IDEMPOTENCY_HEADER]: idempotencyKey || (await newIdempotencyKey()) };
+    return this.request<T>("POST", path, { json, headers });
+  }
+
+  /** Poll a run, film plan or video until it is done. */
+  private async untilDone<T extends { status: string; error?: { code: string; message: string } }>(
+    id: string,
+    get: (id: string) => Promise<T>,
+    [what, getter]: [string, string],
+    options: WaitOptions,
+    everyMs: number,
+    maxMs: number,
+  ): Promise<T> {
+    const timeoutMs = options.timeoutMs ?? maxMs;
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const doc = await get(id);
+      if (doc.status === "done") return doc;
+      if (doc.status === "failed") {
+        throw new AnalysisFailed(id, doc.error?.code ?? "failed", doc.error?.message ?? `${what} failed. Paid credits were refunded.`, doc);
+      }
+      await this.pause(deadline, options.pollIntervalMs ?? everyMs, new WaitTimeout(id, timeoutMs, what, getter));
+    }
+  }
+
+  private async pause(deadline: number, everyMs: number, late: WaitTimeout): Promise<void> {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw late;
+    await this._sleep(Math.min(Math.max(500, everyMs), remaining));
+  }
+
   private backoffMs(attempt: number): number {
     return Math.min(500 * 2 ** attempt, 8_000) + Math.random() * 250;
   }
 
   private async request<T>(
-    method: "GET" | "POST" | "DELETE",
+    method: "GET" | "POST" | "PUT" | "DELETE",
     path: string,
     opts: {
       query?: Record<string, string | undefined>;
@@ -477,7 +760,7 @@ export class Songbrain {
     for (const [k, v] of Object.entries(opts.query ?? {})) if (v !== undefined) url.searchParams.set(k, v);
     const hasKey = Boolean(opts.headers?.[IDEMPOTENCY_HEADER]);
     // A POST with an Idempotency-Key is safe to resend: the API returns the first answer again.
-    const idempotent = method !== "POST" || hasKey;
+    const idempotent = method === "GET" || method === "DELETE" || hasKey;
 
     for (let attempt = 0; ; attempt++) {
       const headers: Record<string, string> = {

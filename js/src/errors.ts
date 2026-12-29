@@ -54,6 +54,7 @@ export class RateLimited extends SongbrainError {
 
 /** The song was accepted but its analysis failed. Paid credits are refunded automatically. */
 export class AnalysisFailed extends SongbrainError {
+  /** The id of the failed song (or of the run, film plan or video that failed). */
   readonly songId: string;
 
   constructor(songId: string, code: string, message: string, body?: unknown) {
@@ -66,11 +67,11 @@ export class AnalysisFailed extends SongbrainError {
 export class WaitTimeout extends SongbrainError {
   readonly songId: string;
 
-  constructor(songId: string, timeoutMs: number) {
+  constructor(songId: string, timeoutMs: number, what = "Song", getter = "getSong") {
     super(
       0,
       "wait_timeout",
-      `Song ${songId} was not done after ${Math.round(timeoutMs / 1000)} s. It is still processing; fetch it later with getSong("${songId}").`,
+      `${what} ${songId} was not done after ${Math.round(timeoutMs / 1000)} s. It is still processing; fetch it later with ${getter}("${songId}").`,
     );
     this.songId = songId;
   }

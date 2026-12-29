@@ -28,6 +28,36 @@ for scene in song["shot_plan"]["clip"]["scenes"]:
 
 `analyze()` uploads the song, waits until the analysis is done (typically 60–90 s) and returns the full document.
 
+## Building blocks (API 2.0)
+
+| What | Method | Price |
+|---|---|---|
+| Single tools: loudness, tempo and key, beat grid, best moments, timed lyrics, AI song detector | `run_tools` | 1 to 5 credits each, about $0.02 to $0.10. 20 checks a month are free |
+| Full song analysis | `analyze` | 10 or 25 credits, about $0.20 or $0.50. 5 songs a month are free |
+| Film plan for your own video model | `create_director_plan` | 25 credits per clip, 50 per full song, about $0.50 or $1 |
+| Finished video | `create_video` | reel 500 credits ($10), music video 2,500 ($50), over 4 minutes 3,500 ($70) |
+
+```python
+# one tool, or several on the same upload
+run = sb.run_tools(["tempo-key", "beat-grid"], "song.mp3")
+print(run["results"]["tempo-key"]["tempo_bpm"])
+song = sb.upgrade_run(run["id"])                    # the full analysis later, you only pay the difference
+
+# wrong words in the transcription? Put them right before you make a video (free)
+sb.correct_lyrics(song["id"], open("lyrics.txt", encoding="utf-8").read())
+
+# a film plan for your own image-to-video model
+plan = sb.create_director_plan(song["id"], length_sec=30, look="anime", clip_lengths=[5, 10])
+for s in plan["plan"]["scenes"]:
+    print(s["start_sec"], s["render_sec"], s["start_image_prompt"], s["video_prompt"])
+
+# or the finished film
+video = sb.create_video(song["id"], kind="reel", look="anime", max_credits=500, rights_confirmed=True)
+video = sb.get_video(video["id"])                   # "processing" with a stage, then video["video"]["url"]
+```
+
+`create_video` does not wait by default: a reel takes about 15 minutes, a music video 15 to 30, longer when others are waiting. Use a `webhook_url` (`video.done` / `video.failed`) or ask again later. A copyright check runs before anything is charged, and if a video can't be made the credits come back. The scenes are filmed with Kling 4.5 (Preview). There is no Songbrain logo in the video; a title card at the start or the end is off unless you switch it on. On a test song a video is free and instant: an example film.
+
 ## Two modes
 
 Every song is analysed in one of two modes. Use `dna` when you only need the data, or to sort many songs first. Then add the video direction to the ones you pick. `dna` plus the direction costs the same as `full`.
@@ -76,7 +106,16 @@ Every method returns the JSON body of the response as a `dict`. Types for editor
 | `list_songs(limit=20, starting_after=None)` | `GET /songs` (one page) | yes |
 | `iter_songs(page_size=100, starting_after=None)` | `GET /songs`, all pages | yes |
 | `delete_song(id)` | `DELETE /songs/{id}` | yes |
+| `run_tools(tools, file=None, *, audio_url=None, lyrics=None, test=False, wait=True, …)` | `POST /runs`, then polls `GET /runs/{id}` | yes |
+| `get_run(id)` · `list_runs(limit=20, starting_after=None)` · `delete_run(id)` | `/runs` | yes |
+| `upgrade_run(id, mode="full", *, wait=True)` | `POST /runs/{id}/upgrade` | yes |
+| `correct_lyrics(song_id, lyrics, *, wait=True)` | `PUT /songs/{id}/lyrics` | yes |
+| `create_director_plan(song_id, *, scope=None, format=None, length_sec=None, start_sec=None, look=None, brief=None, clip_lengths=None, wait=True, …)` | `POST /songs/{id}/director-plans` | yes |
+| `get_director_plan(id)` · `list_director_plans(song_id)` | `/director-plans/{id}` · `/songs/{id}/director-plans` | yes |
+| `create_video(song_id, *, max_credits, rights_confirmed, kind=None, look=None, story=None, intro=None, outro=None, wait=False, …)` | `POST /songs/{id}/videos` | yes |
+| `get_video(id)` · `list_videos(song_id)` | `/videos/{id}` · `/songs/{id}/videos` | yes |
 | `account()` | `GET /account` | yes |
+| `tools()` · `status()` | `GET /tools` · `GET /status` | no |
 | `test_webhook(url)` | `POST /webhooks/test` | yes |
 | `webhook_deliveries(limit=20)` | `GET /webhooks/deliveries` | yes |
 | `pricing()` | `GET /pricing` | no |
@@ -131,7 +170,7 @@ print(sb.last_request_id)   # "req_…"
 
 ## User-Agent and coding agents
 
-The SDK sends `User-Agent: songbrain-python/<version>`. When it runs inside a coding agent's shell (Claude Code, Cursor, Gemini CLI, Codex, opencode, Augment), it appends the agent's name, for example `songbrain-python/0.4.0 (agent: claude-code)`. The name comes from environment variables those tools set themselves (`AI_AGENT`, `CLAUDECODE`, `CURSOR_AGENT` …). Nothing else from your environment is sent. It tells us which agents developers build with. Set `SONGBRAIN_NO_AGENT_HINT=1` to turn it off.
+The SDK sends `User-Agent: songbrain-python/<version>`. When it runs inside a coding agent's shell (Claude Code, Cursor, Gemini CLI, Codex, opencode, Augment), it appends the agent's name, for example `songbrain-python/0.5.0 (agent: claude-code)`. The name comes from environment variables those tools set themselves (`AI_AGENT`, `CLAUDECODE`, `CURSOR_AGENT` …). Nothing else from your environment is sent. It tells us which agents developers build with. Set `SONGBRAIN_NO_AGENT_HINT=1` to turn it off.
 
 ## Errors
 
@@ -143,7 +182,7 @@ API errors raise `SongbrainError` with `.status`, `.code`, `.message` and `.requ
 | `InsufficientCredits` | 402: free songs used up and too few credits (25 for `full`, 10 for `dna`, 15 to add the direction) |
 | `NotFound` | 404: unknown id, or not yours |
 | `RateLimited` | 429, with `.retry_after` in seconds |
-| `AnalysisFailed` | the song was accepted but failed (credits are refunded); code `direction_failed` from `add_direction` |
+| `AnalysisFailed` | the song (or run, film plan, video) was accepted but failed (credits are refunded); code `direction_failed` from `add_direction` |
 | `WaitTimeout` | `analyze(wait=True)` gave up; the song keeps processing |
 
 The client retries network errors, 429 and 5xx responses up to 3 times with backoff and honours `Retry-After` (up to 60 s). Song creation is retried too, because it carries an `Idempotency-Key`.
@@ -161,7 +200,7 @@ except RateLimited as e:
 
 ## Webhooks
 
-Pass `webhook_url` and Songbrain POSTs `song.done` or `song.failed` (and `account.low_balance`). `data.mode` says `full` or `dna`. After `add_direction` a second `song.done` arrives with its own event id and `data.direction_added: True`. Verify the `Songbrain-Signature` header against the raw body:
+Pass `webhook_url` and Songbrain POSTs `song.done` or `song.failed` (also `run.*`, `director_plan.*`, `video.*` and `account.low_balance`). `data.mode` says `full` or `dna`. After `add_direction` a second `song.done` arrives with its own event id and `data.direction_added: True`. Verify the `Songbrain-Signature` header against the raw body:
 
 ```python
 from songbrain import webhooks
@@ -191,7 +230,7 @@ New Spotify apps have had no access to `/audio-features` and `/audio-analysis` s
 
 ## Pricing
 
-5 free songs per account per month, in either mode. Then 25 credits per `full` song (about $0.50) or 10 per `dna` song (about $0.20); adding the direction later costs 15 credits (about $0.30). No subscription. A `full` song includes everything: analysis, story and shot plan. Results are yours, also in a paid or white-label product. See [Terms §17](https://www.songbrain.ai/terms#api).
+5 free songs per account per month, in either mode. Then 25 credits per `full` song (about $0.50) or 10 per `dna` song (about $0.20); adding the direction later costs 15 credits (about $0.30). Single tools, film plans and finished videos: see [Building blocks](#building-blocks-api-20). No subscription. A `full` song includes everything: analysis, story and shot plan. Results are yours, also in a paid or white-label product. See [Terms §17](https://www.songbrain.ai/terms#api).
 
 ## Links
 

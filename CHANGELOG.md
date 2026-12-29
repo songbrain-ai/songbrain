@@ -4,6 +4,24 @@ All notable changes to the Songbrain SDKs in this repository. The format follows
 
 The Python package (`songbrain` on PyPI, tags `py-v*`) and the npm package (`songbrain` on npm, tags `js-v*`) are released together when they share a version. Changes to the API itself are in the [API changelog](https://www.songbrain.ai/docs/api/changelog).
 
+## [0.5.0] - 2026-12-29
+
+For API 2.0. Backwards compatible with 0.4.x code.
+
+### Added
+
+- **Single tools.** `run_tools()` / `runTools()` runs loudness, tempo and key, beat grid, best moments, timed lyrics or the AI song detector on a song, one or several per upload, for 1 to 5 credits each. Also `tools()`, `get_run` / `getRun`, `list_runs` / `listRuns`, `delete_run` / `deleteRun`, and `upgrade_run` / `upgradeRun` for the full analysis within 24 hours without sending the audio again.
+- **Lyrics correction.** `correct_lyrics()` / `correctLyrics()` replaces the transcribed words of a finished song and waits until they are placed. Raises `AnalysisFailed` with code `lyrics_failed` if they don't fit the song.
+- **Video Director.** `create_director_plan()` / `createDirectorPlan()`, `get_director_plan` / `getDirectorPlan`, `list_director_plans` / `listDirectorPlans`: film plans for image-to-video models, with a start image prompt, a motion prompt and the clip length to order per scene.
+- **Finished videos.** `create_video()` / `createVideo()`, `get_video` / `getVideo`, `list_videos` / `listVideos`: a reel or the music video of the whole song. `max_credits` and `rights_confirmed` are required, and the call does not wait unless you ask it to.
+- `status()`.
+- Types for all of it, and the webhook events `run.*`, `director_plan.*` and `video.*`.
+- Postman: folders for tools and runs, film plans and videos, and a **Correct lyrics** request.
+
+### Changed
+
+- `AnalysisFailed` and `WaitTimeout` are also raised for runs, film plans and videos; `song_id` / `songId` then holds that id.
+
 ## MCP 1.0.5 - 2026-11-01
 
 ### Added

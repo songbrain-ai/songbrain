@@ -494,6 +494,192 @@ class PricingModes(TypedDict, total=False):
     dna: ModePrice
 
 
+class Tool(TypedDict, total=False):
+    """One entry of GET /tools."""
+
+    object: str  # "tool"
+    id: str  # "loudness", "tempo-key", "beat-grid", "best-moments", "lyrics", "ai-detector"
+    name: str
+    summary: str
+    returns: List[str]  # keys of its result
+    credits: int
+    usd: float
+    typical_sec: int
+    endpoint: str
+
+
+class ToolList(TypedDict, total=False):
+    object: str  # "list"
+    data: List[Tool]
+    free_checks_per_month: int
+    note: str
+
+
+class RunUpgrade(TypedDict, total=False):
+    endpoint: str
+    available_until: Optional[str]  # the audio is kept for 24 hours
+    credits: Dict[str, int]  # what each mode still costs: {"full": 24, "dna": 9}
+
+
+class Run(TypedDict, total=False):
+    """One or more tools on one song. ``results`` is there once ``status`` is "done"."""
+
+    object: str  # "run"
+    id: str
+    status: str  # "processing", "done" or "failed"
+    livemode: bool
+    tools: List[str]
+    external_ref: Optional[str]
+    billing: Billing
+    created_at: Optional[str]
+    eta_sec: int
+    #: One entry per tool id: {"status": "done", …the tool's fields} or {"status": "failed", "error": {…}}.
+    results: Dict[str, Dict[str, Any]]
+    upgrade: RunUpgrade
+    song_url: str  # after an upgrade
+    error: ErrorInfo
+
+
+class RunList(TypedDict, total=False):
+    object: str  # "list"
+    data: List[Run]  # without results
+    has_more: bool
+    next_cursor: Optional[str]
+
+
+class LyricsUpdate(TypedDict, total=False):
+    """The 202 body of PUT /songs/{id}/lyrics."""
+
+    object: str  # "lyrics_update"
+    song_id: str
+    status: str
+    eta_sec: int
+    url: str
+
+
+class DirectorReference(TypedDict, total=False):
+    id: str
+    name: str
+    reference_image: str  # a prompt: draw it once, attach it to every scene that names the id
+
+
+class DirectorReferences(TypedDict, total=False):
+    cast: List[DirectorReference]
+    places: List[DirectorReference]
+
+
+class DirectorScene(TypedDict, total=False):
+    index: int
+    start_sec: float
+    end_sec: float
+    duration_sec: float
+    start_in_video: float  # seconds from the start of the video, not of the song
+    render_sec: float  # the clip length to order from your video model
+    act: str  # "setup", "turn" or "payoff"
+    is_turn: bool
+    cut_on_beat: bool
+    section: Optional[str]
+    energy_rank: float
+    sung: Optional[str]
+    shows: str
+    start_image_prompt: str
+    video_prompt: str
+    camera: str
+    framing: Optional[str]
+    cast: List[str]  # ids from references.cast
+    place: Optional[str]  # an id from references.places
+    transition_in: str
+
+
+class DirectorPlanBody(TypedDict, total=False):
+    logline: str
+    story: str
+    red_thread: str
+    look: str
+    palette: List[str]
+    references: DirectorReferences
+    negative_prompt: str
+    format: str
+    scope: str
+    window_sec: List[float]  # [start, end] in the song
+    duration_sec: float
+    turn_sec: float
+    scenes: List[DirectorScene]
+    totals: Dict[str, Any]
+    how_to_use: str
+    sample: bool  # True on a test song
+
+
+class DirectorPlan(TypedDict, total=False):
+    """A film plan for image-to-video models. ``plan`` is there once ``status`` is "done"."""
+
+    object: str  # "director_plan"
+    schema: str
+    id: str
+    song_id: str
+    status: str  # "processing", "done" or "failed"
+    livemode: bool
+    options: Dict[str, Any]
+    billing: Billing
+    created_at: Optional[str]
+    url: str
+    eta_sec: int
+    error: ErrorInfo
+    plan: DirectorPlanBody
+
+
+class DirectorPlanList(TypedDict, total=False):
+    object: str  # "list"
+    data: List[DirectorPlan]  # without the plan itself
+
+
+class VideoScene(TypedDict, total=False):
+    start_sec: float
+    end_sec: float
+    shows: Optional[str]
+
+
+class VideoFile(TypedDict, total=False):
+    url: str  # signed MP4 link, 24 hours; get the video again for a fresh one
+    hd_url: Optional[str]  # Full HD, some minutes after the video
+    hd_status: str  # "ready", "processing" or "unavailable"
+    url_expires_at: Optional[str]
+    duration_sec: Optional[float]
+    format: str  # "9:16" or "16:9"
+    title: Optional[str]
+    scenes: List[VideoScene]
+    ai_generated: bool
+    sample: bool  # True on a test song
+
+
+class Video(TypedDict, total=False):
+    """A finished film. ``video`` is there once ``status`` is "done"."""
+
+    object: str  # "video"
+    id: str
+    song_id: str
+    status: str  # "processing", "done" or "failed"
+    livemode: bool
+    kind: str  # "reel" or "music_video"
+    look: str
+    model: Dict[str, Any]
+    story: Optional[str]
+    billing: Billing
+    created_at: Optional[str]
+    finished_at: Optional[str]
+    url: str
+    stage: str  # while processing: "waiting", "writing", "drawing", "filming" or "cutting"
+    place_in_line: Optional[int]
+    eta_sec: int
+    error: ErrorInfo
+    video: Optional[VideoFile]
+
+
+class VideoList(TypedDict, total=False):
+    object: str  # "list"
+    data: List[Video]  # without the links
+
+
 class AddDirectionPrice(TypedDict, total=False):
     endpoint: str  # "POST /v1/songs/{id}/direction"
     credits: int
@@ -524,6 +710,10 @@ class Pricing(TypedDict, total=False):
     price_per_song_usd: float  # mode "full"
     modes: PricingModes  # API 1.3
     add_direction: AddDirectionPrice  # API 1.3
+    tools: List[Tool]  # API 2.0
+    free_checks_per_month: int  # API 2.0
+    director: Dict[str, Any]  # film plans, API 2.0
+    videos: Dict[str, Any]  # finished videos, API 2.0
     credit_packs: List[Dict[str, Any]]
     included_per_song: List[str]
     volume: str
